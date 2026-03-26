@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FleetTrack — Praćenje Vozila</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+  --bg: #0d0f14;
+  --surface: #151820;
+  --surface2: #1c2030;
+  --surface3: #242840;
+  --accent: #f0a500;
+  --accent2: #00d4aa;
+  --accent3: #e05c5c;
+  --text: #eef0f6;
+  --text2: #8b90a8;
+  --text3: #555c7a;
+  --border: rgba(255,255,255,0.07);
+  --border2: rgba(255,255,255,0.12);
+  --radius: 12px;
+  --radius-sm: 8px;
+  --font-mono: 'Space Mono', monospace;
+  --font: 'DM Sans', sans-serif;
+  --sidebar: 300px;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:var(--bg); color:var(--text); font-family:var(--font); height:100vh; overflow:hidden; }
+
+/* LAYOUT */
+.app { display:grid; grid-template-columns:var(--sidebar) 1fr; grid-template-rows:56px 1fr; height:100vh; }
+.topbar { grid-column:1/-1; background:var(--surface); border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 20px; gap:16px; z-index:100; }
+.sidebar { background:var(--surface); border-right:1px solid var(--border); display:flex; flex-direction:column; overflow:hidden; }
+.main { position:relative; overflow:hidden; }
+
+/* TOPBAR */
+.logo { font-family:var(--font-mono); font-size:15px; font-weight:700; color:var(--accent); letter-spacing:0.05em; }
+.logo span { color:var(--text2); font-weight:400; }
+.topbar-stats { display:flex; gap:24px; margin-left:auto; }
+.topbar-stat { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text2); }
+.topbar-stat strong { color:var(--text); font-weight:600; }
+.dot { width:7px; height:7px; border-radius:50%; }
+.dot.green { background:var(--accent2); box-shadow:0 0 6px var(--accent2); }
+.dot.orange { background:var(--accent); box-shadow:0 0 6px var(--accent); }
+.dot.red { background:var(--accent3); box-shadow:0 0 6px var(--accent3); }
+.time-badge { font-family:var(--font-mono); font-size:12px; color:var(--text3); background:var(--surface2); padding:4px 10px; border-radius:20px; border:1px solid var(--border); }
+
+/* TABS */
+.tabs { display:flex; padding:12px 12px 0; gap:4px; }
+.tab { flex:1; padding:8px 4px; border:none; background:none; color:var(--text3); font-family:var(--font); font-size:12px; font-weight:500; cursor:pointer; border-radius:var(--radius-sm) var(--radius-sm) 0 0; transition:all .2s; text-align:center; border-bottom:2px solid transparent; }
+.tab.active { color:var(--accent); border-bottom-color:var(--accent); background:rgba(240,165,0,0.05); }
+.tab:hover:not(.active) { color:var(--text); }
+
+/* PANELS */
+.panel { display:none; flex-direction:column; flex:1; overflow:hidden; }
+.panel.active { display:flex; }
+
+/* VEHICLES LIST */
+.section-title { font-size:11px; font-weight:600; color:var(--text3); letter-spacing:0.1em; text-transform:uppercase; padding:14px 16px 8px; }
+.vehicles-list { overflow-y:auto; flex:1; padding:0 8px 8px; }
+.vehicle-card { padding:12px; border-radius:var(--radius-sm); border:1px solid var(--border); margin-bottom:6px; cursor:pointer; transition:all .2s; background:var(--surface2); }
+.vehicle-card:hover, .vehicle-card.selected { border-color:var(--accent); background:rgba(240,165,0,0.06); }
+.vehicle-card.selected { box-shadow:0 0 0 1px var(--accent); }
+.vc-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.vc-icon { width:32px; height:32px; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:16px; }
+.vc-icon.active { background:rgba(0,212,170,0.15); }
+.vc-icon.paused { background:rgba(240,165,0,0.15); }
+.vc-icon.alert { background:rgba(224,92,92,0.15); }
+.vc-name { font-weight:600; font-size:13px; flex:1; }
+.vc-plate { font-family:var(--font-mono); font-size:10px; color:var(--text3); background:var(--surface3); padding:2px 6px; border-radius:4px; }
+.vc-details { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.vc-detail { font-size:11px; color:var(--text2); }
+.vc-detail span { color:var(--text); font-weight:500; }
+.status-badge { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:500; padding:2px 8px; border-radius:10px; }
+.status-badge.active { background:rgba(0,212,170,0.15); color:var(--accent2); }
+.status-badge.paused { background:rgba(240,165,0,0.15); color:var(--accent); }
+.status-badge.alert { background:rgba(224,92,92,0.15); color:var(--accent3); }
+
+/* ALERTS */
+.alerts-list { overflow-y:auto; flex:1; padding:0 8px 8px; }
+.alert-item { padding:11px 12px; border-radius:var(--radius-sm); border-left:3px solid; margin-bottom:6px; background:var(--surface2); }
+.alert-item.warn { border-color:var(--accent); }
+.alert-item.danger { border-color:var(--accent3); }
+.alert-item.info { border-color:var(--accent2); }
+.alert-title { font-size:12px; font-weight:600; margin-bottom:2px; }
+.alert-item.warn .alert-title { color:var(--accent); }
+.alert-item.danger .alert-title { color:var(--accent3); }
+.alert-item.info .alert-title { color:var(--accent2); }
+.alert-desc { font-size:11px; color:var(--text2); line-height:1.4; }
+.alert-time { font-family:var(--font-mono); font-size:10px; color:var(--text3); margin-top:4px; }
+
+/* HISTORY */
+.history-list { overflow-y:auto; flex:1; padding:0 8px 8px; }
+.history-item { padding:10px 12px; border-radius:var(--radius-sm); border:1px solid var(--border); margin-bottom:5px; background:var(--surface2); cursor:pointer; transition:all .2s; }
+.history-item:hover { border-color:var(--border2); }
+.history-date { font-family:var(--font-mono); font-size:10px; color:var(--accent); margin-bottom:4px; }
+.history-route { font-size:12px; font-weight:500; margin-bottom:3px; }
+.history-meta { display:flex; gap:12px; }
+.history-meta span { font-size:11px; color:var(--text2); }
+
+/* MAP */
+#map { width:100%; height:100%; }
+.leaflet-container { background:#0d1117 !important; }
+
+/* INFO OVERLAY */
+.map-overlay { position:absolute; top:12px; right:12px; z-index:1000; display:flex; flex-direction:column; gap:8px; }
+.overlay-card { background:rgba(13,15,20,0.92); border:1px solid var(--border2); border-radius:var(--radius); padding:12px 14px; backdrop-filter:blur(12px); min-width:180px; }
+.overlay-title { font-size:10px; font-weight:600; color:var(--text3); letter-spacing:0.1em; text-transform:uppercase; margin-bottom:8px; }
+.overlay-stat { display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; }
+.overlay-stat:last-child { margin-bottom:0; }
+.overlay-label { font-size:11px; color:var(--text2); }
+.overlay-value { font-family:var(--font-mono); font-size:12px; font-weight:700; color:var(--text); }
+.overlay-value.green { color:var(--accent2); }
+.overlay-value.orange { color:var(--accent); }
+.overlay-value.red { color:var(--accent3); }
+
+/* LEGEND */
+.legend { position:absolute; bottom:12px; left:12px; z-index:1000; background:rgba(13,15,20,0.92); border:1px solid var(--border2); border-radius:var(--radius-sm); padding:10px 12px; backdrop-filter:blur(12px); }
+.legend-item { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text2); margin-bottom:4px; }
+.legend-item:last-child { margin-bottom:0; }
+.legend-dot { width:10px; height:10px; border-radius:50%; }
+
+/* MOBILE */
+@media (max-width:768px) {
+  :root { --sidebar:100%; }
+  .app { grid-template-columns:1fr; grid-template-rows:56px auto 1fr; }
+  .sidebar { border-right:none; border-bottom:1px solid var(--border); max-height:280px; }
+  .main { min-height:300px; }
+}
+
+/* SCROLLBAR */
+::-webkit-scrollbar { width:4px; }
+::-webkit-scrollbar-track { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--border2); border-radius:2px; }
+
+/* PULSE ANIMATION */
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+.live-dot { animation:pulse 2s ease-in-out infinite; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="logo">Fleet<span>Track</span></div>
+    <div class="topbar-stats">
+      <div class="topbar-stat">
+        <div class="dot green live-dot"></div>
+        <span>Aktivna: <strong id="count-active">3</strong></span>
+      </div>
+      <div class="topbar-stat">
+        <div class="dot orange"></div>
+        <span>Pauza: <strong id="count-paused">1</strong></span>
+      </div>
+      <div class="topbar-stat">
+        <div class="dot red"></div>
+        <span>Upozorenja: <strong id="count-alerts">2</strong></span>
+      </div>
+    </div>
+    <div class="time-badge" id="clock">--:--:--</div>
+  </header>
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab('vehicles',this)">🚛 Vozila</button>
+      <button class="tab" onclick="switchTab('alerts',this)">⚠️ Alarm</button>
+      <button class="tab" onclick="switchTab('history',this)">📋 Historija</button>
+    </div>
+
+    <!-- VOZILA -->
+    <div class="panel active" id="panel-vehicles">
+      <div class="section-title">Flota — 5 vozila</div>
+      <div class="vehicles-list" id="vehicles-list"></div>
+    </div>
+
+    <!-- UPOZORENJA -->
+    <div class="panel" id="panel-alerts">
+      <div class="section-title">Aktivna upozorenja</div>
+      <div class="alerts-list" id="alerts-list"></div>
+    </div>
+
+    <!-- HISTORIJA -->
+    <div class="panel" id="panel-history">
+      <div class="section-title">Historija ruta — danas</div>
+      <div class="history-list" id="history-list"></div>
+    </div>
+  </aside>
+
+  <!-- MAPA -->
+  <main class="main">
+    <div id="map"></div>
+    <div class="map-overlay">
+      <div class="overlay-card" id="selected-info" style="display:none">
+        <div class="overlay-title" id="sel-name">—</div>
+        <div class="overlay-stat"><span class="overlay-label">Brzina</span><span class="overlay-value green" id="sel-speed">—</span></div>
+        <div class="overlay-stat"><span class="overlay-label">Gorivo</span><span class="overlay-value" id="sel-fuel">—</span></div>
+        <div class="overlay-stat"><span class="overlay-label">Lokacija</span><span class="overlay-value" id="sel-loc" style="font-size:10px">—</span></div>
+        <div class="overlay-stat"><span class="overlay-label">Vozač</span><span class="overlay-value" id="sel-driver" style="font-size:10px">—</span></div>
+      </div>
+      <div class="overlay-card">
+        <div class="overlay-title">Flota — pregled</div>
+        <div class="overlay-stat"><span class="overlay-label">Ukupno km danas</span><span class="overlay-value green">1.847 km</span></div>
+        <div class="overlay-stat"><span class="overlay-label">Avg. brzina</span><span class="overlay-value">78 km/h</span></div>
+        <div class="overlay-stat"><span class="overlay-label">Potrošnja</span><span class="overlay-value orange">34.2 L/100</span></div>
+      </div>
+    </div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#00d4aa"></div>U vožnji</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#f0a500"></div>Stoji</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#e05c5c"></div>Upozorenje</div>
+    </div>
+  </main>
+</div>
+
+<script>
+// PODACI
+const vehicles = [
+  { id:1, name:'Kamion A1', plate:'E12-345-A', driver:'Marko Nikolić', lat:44.77, lng:17.19, speed:82, fuel:68, status:'active', location:'M-17, Banja Luka → Doboj', color:'#00d4aa', km:342 },
+  { id:2, name:'Kamion B2', plate:'E56-789-B', driver:'Petar Jović', lat:44.54, lng:18.67, speed:0, fuel:45, status:'paused', location:'Parking, Doboj centar', color:'#f0a500', km:218 },
+  { id:3, name:'Kamion C3', plate:'E23-456-C', driver:'Milan Savić', lat:44.20, lng:17.91, speed:71, fuel:82, status:'active', location:'M-5, Travnik', color:'#00d4aa', km:410 },
+  { id:4, name:'Kamion D4', plate:'E78-012-D', driver:'Nikola Đurić', lat:44.87, lng:16.68, speed:95, fuel:31, status:'alert', location:'M-4, Prijedor', color:'#e05c5c', km:567 },
+  { id:5, name:'Kamion E5', plate:'E34-567-E', driver:'Srđan Kovač', lat:44.42, lng:18.42, speed:64, fuel:77, status:'active', location:'A1, Zenica', color:'#00d4aa', km:310 },
+];
+
+const alerts = [
+  { type:'danger', title:'Prebrza vožnja — Kamion D4', desc:'Vozač Nikola Đurić vozi 95 km/h na dionici gdje je ograničenje 80 km/h. Lokacija: M-4, Prijedor.', time:'Prije 3 min' },
+  { type:'warn', title:'Nivo goriva nizak — Kamion D4', desc:'Gorivo na 31%. Preporučuje se punjenje na sljedećoj stanici. Procjena: ~120 km autonomije.', time:'Prije 8 min' },
+  { type:'warn', title:'Kamion B2 stoji duže od 45 min', desc:'Vozač Petar Jović parkiran u centru Doboja. Planirani polazak bio je u 11:30.', time:'Prije 12 min' },
+  { type:'info', title:'Kamion A1 — ruta izmijenjena', desc:'Automatska rerouting zbog gužve na magistrali. Nova procjena dolaska: 14:45.', time:'Prije 22 min' },
+];
+
+const history = [
+  { date:'Danas 06:15', route:'Banja Luka → Sarajevo', dist:'264 km', time:'3h 12min', fuel:'24.1 L' },
+  { date:'Danas 07:00', route:'Prijedor → Banja Luka', dist:'98 km', time:'1h 10min', fuel:'8.8 L' },
+  { date:'Jučer 15:30', route:'Sarajevo → Mostar', dist:'128 km', time:'1h 45min', fuel:'11.2 L' },
+  { date:'Jučer 09:00', route:'Doboj → Tuzla', dist:'74 km', time:'58min', fuel:'6.9 L' },
+  { date:'Jučer 07:15', route:'Zenica → Sarajevo', dist:'76 km', time:'55min', fuel:'7.1 L' },
+];
+
+// MAPA
+const map = L.map('map', { zoomControl:false }).setView([44.55, 17.8], 8);
+L.control.zoom({ position:'bottomright' }).addTo(map);
+
+// Dark tile
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution:'&copy; OpenStreetMap, CartoDB', maxZoom:19
+}).addTo(map);
+
+// MARKERI
+const markers = {};
+function makeIcon(color, size=14) {
+  return L.divIcon({
+    html:`<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:2px solid rgba(255,255,255,0.5);box-shadow:0 0 10px ${color}88;"></div>`,
+    className:'', iconAnchor:[size/2,size/2]
+  });
+}
+
+vehicles.forEach(v => {
+  const m = L.marker([v.lat,v.lng], { icon:makeIcon(v.color) })
+    .addTo(map)
+    .bindPopup(`<b>${v.name}</b><br>${v.plate}<br>Vozač: ${v.driver}<br>Brzina: ${v.speed} km/h`);
+  m.on('click', () => selectVehicle(v.id));
+  markers[v.id] = m;
+});
+
+// RENDERIRANJE
+function renderVehicles() {
+  const list = document.getElementById('vehicles-list');
+  list.innerHTML = vehicles.map(v => `
+    <div class="vehicle-card" id="vc-${v.id}" onclick="selectVehicle(${v.id})">
+      <div class="vc-header">
+        <div class="vc-icon ${v.status}">🚛</div>
+        <div class="vc-name">${v.name}</div>
+        <div class="vc-plate">${v.plate}</div>
+      </div>
+      <div style="margin-bottom:6px">
+        <span class="status-badge ${v.status}">${v.status==='active'?'● U vožnji':v.status==='paused'?'● Stoji':'⚠ Upozorenje'}</span>
+      </div>
+      <div class="vc-details">
+        <div class="vc-detail">Brzina: <span>${v.speed} km/h</span></div>
+        <div class="vc-detail">Gorivo: <span>${v.fuel}%</span></div>
+        <div class="vc-detail">Km danas: <span>${v.km}</span></div>
+        <div class="vc-detail">Vozač: <span>${v.driver.split(' ')[0]}</span></div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderAlerts() {
+  document.getElementById('alerts-list').innerHTML = alerts.map(a => `
+    <div class="alert-item ${a.type}">
+      <div class="alert-title">${a.title}</div>
+      <div class="alert-desc">${a.desc}</div>
+      <div class="alert-time">${a.time}</div>
+    </div>
+  `).join('');
+}
+
+function renderHistory() {
+  document.getElementById('history-list').innerHTML = history.map(h => `
+    <div class="history-item">
+      <div class="history-date">${h.date}</div>
+      <div class="history-route">${h.route}</div>
+      <div class="history-meta">
+        <span>📏 ${h.dist}</span>
+        <span>⏱ ${h.time}</span>
+        <span>⛽ ${h.fuel}</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+// SELEKCIJA
+let selectedId = null;
+function selectVehicle(id) {
+  selectedId = id;
+  document.querySelectorAll('.vehicle-card').forEach(c => c.classList.remove('selected'));
+  const card = document.getElementById(`vc-${id}`);
+  if(card) card.classList.add('selected');
+  const v = vehicles.find(x=>x.id===id);
+  if(!v) return;
+  map.setView([v.lat, v.lng], 11, {animate:true});
+  document.getElementById('selected-info').style.display='block';
+  document.getElementById('sel-name').textContent = v.name + ' — ' + v.plate;
+  document.getElementById('sel-speed').textContent = v.speed + ' km/h';
+  document.getElementById('sel-speed').className = 'overlay-value ' + (v.status==='alert'?'red':v.speed>0?'green':'orange');
+  document.getElementById('sel-fuel').textContent = v.fuel + '%';
+  document.getElementById('sel-fuel').className = 'overlay-value ' + (v.fuel<35?'red':v.fuel<60?'orange':'green');
+  document.getElementById('sel-loc').textContent = v.location;
+  document.getElementById('sel-driver').textContent = v.driver;
+}
+
+// TABS
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('panel-'+name).classList.add('active');
+}
+
+// SAT
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleTimeString('bs-BA', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// SIMULACIJA KRETANJA
+function simulateMovement() {
+  vehicles.forEach(v => {
+    if(v.status === 'active') {
+      v.lat += (Math.random()-0.5)*0.008;
+      v.lng += (Math.random()-0.5)*0.008;
+      v.speed = Math.max(50, Math.min(110, v.speed + (Math.random()-0.5)*10));
+      v.km += Math.round(v.speed/120);
+      if(markers[v.id]) markers[v.id].setLatLng([v.lat, v.lng]);
+    }
+  });
+  renderVehicles();
+  if(selectedId) {
+    const v = vehicles.find(x=>x.id===selectedId);
+    if(v && v.status==='active') {
+      document.getElementById('sel-speed').textContent = Math.round(v.speed) + ' km/h';
+    }
+  }
+}
+setInterval(simulateMovement, 4000);
+
+// INIT
+renderVehicles();
+renderAlerts();
+renderHistory();
+</script>
+</body>
+</html>
